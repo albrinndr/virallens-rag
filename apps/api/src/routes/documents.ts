@@ -2,6 +2,8 @@ import { Router } from 'express';
 import multer from 'multer';
 import { supabaseAdmin } from '../utils/supabase';
 import { PDFParse } from 'pdf-parse';
+import { generateEmbedding } from '../utils/embedding';
+import { decrypt } from '../utils/crypto';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage() });
@@ -10,8 +12,6 @@ const upload = multer({ storage: multer.memoryStorage() });
 function chunkText(text: string, chunkSize = 1000, overlap = 200): string[] {
   const chunks: string[] = [];
   let i = 0;
-
-  // Normalize whitespace
   const cleanText = text.replace(/\s+/g, ' ').trim();
 
   while (i < cleanText.length) {
@@ -21,9 +21,43 @@ function chunkText(text: string, chunkSize = 1000, overlap = 200): string[] {
   return chunks;
 }
 
+// Helper to fetch the user's active provider and API key
+async function getActiveProvider(userId: string) {
+  const { data, error } = await supabaseAdmin
+    .from('user_provider_keys')
+    .select('provider, encrypted_key')
+    .eq('user_id', userId)
+    .eq('is_active', true)
+    .single();
+
+  if (error || !data) {
+    throw new Error(
+      'No active LLM provider configured. Please go to Settings.',
+    );
+  }
+
+  let apiKey = data.encrypted_key;
+  if (apiKey === 'DEFAULT_FREE') {
+    apiKey =
+      data.provider === 'openrouter'
+        ? process.env.OPENROUTER_API_KEY
+        : process.env.GEMINI_API_KEY;
+  } else {
+    apiKey = decrypt(data.encrypted_key);
+  }
+
+  if (!apiKey) {
+    throw new Error(
+      `Missing API key for ${data.provider}. Please check your settings.`,
+    );
+  }
+
+  return { provider: data.provider, apiKey };
+}
+
+// 1. UPLOAD ROUTE
 router.post('/upload', upload.single('file'), async (req, res) => {
   try {
-    // 1. Verify user
     const authHeader = req.headers.authorization;
     if (!authHeader?.startsWith('Bearer '))
       return res.status(401).json({ error: 'Unauthorized' });
@@ -36,11 +70,27 @@ router.post('/upload', upload.single('file'), async (req, res) => {
       return res.status(401).json({ error: 'Unauthorized' });
 
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-    if (req.file.mimetype !== 'application/pdf') {
+    if (req.file.mimetype !== 'application/pdf')
       return res.status(400).json({ error: 'Only PDF files are supported' });
+
+    // Check if user already has a document
+    const { data: existingDoc } = await supabaseAdmin
+      .from('documents')
+      .select('id')
+      .eq('user_id', user.id)
+      .limit(1)
+      .maybeSingle();
+
+    if (existingDoc) {
+      return res
+        .status(400)
+        .json({
+          error:
+            'You already have a document. Please replace or delete it first.',
+        });
     }
 
-    // 2. Parse PDF using v2 API
+    // Parse PDF
     const parser = new PDFParse({ data: req.file.buffer });
     let text = '';
     try {
@@ -50,11 +100,18 @@ router.post('/upload', upload.single('file'), async (req, res) => {
       await parser.destroy();
     }
 
-    if (!text || text.trim().length === 0) {
+    if (!text || text.trim().length === 0)
       return res.status(400).json({ error: 'Could not extract text from PDF' });
+
+    // Fetch provider before saving to fail fast
+    let providerInfo;
+    try {
+      providerInfo = await getActiveProvider(user.id);
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
     }
 
-    // 3. Insert Document Record
+    // Insert Document
     const { data: doc, error: docError } = await supabaseAdmin
       .from('documents')
       .insert({ user_id: user.id, filename: req.file.originalname })
@@ -63,19 +120,28 @@ router.post('/upload', upload.single('file'), async (req, res) => {
 
     if (docError) throw docError;
 
-    // 4. Chunk and Insert Chunks
+    // Chunk and Embed
     const chunks = chunkText(text);
-    const chunkRecords = chunks.map((content, index) => ({
-      document_id: doc.id,
-      user_id: user.id,
-      content,
-      chunk_index: index,
-    }));
+    const chunkRecords = await Promise.all(
+      chunks.map(async (content, index) => {
+        const embedding = await generateEmbedding(
+          content,
+          providerInfo.provider,
+          providerInfo.apiKey,
+        );
+        return {
+          document_id: doc.id,
+          user_id: user.id,
+          content,
+          chunk_index: index,
+          embedding: embedding,
+        };
+      }),
+    );
 
     const { error: chunkError } = await supabaseAdmin
       .from('document_chunks')
       .insert(chunkRecords);
-
     if (chunkError) throw chunkError;
 
     res.json({
@@ -84,48 +150,15 @@ router.post('/upload', upload.single('file'), async (req, res) => {
       filename: doc.filename,
       chunks: chunks.length,
     });
-  } catch (error) {
+  } catch (error: any) {
     console.error('Upload error:', error);
-    res.status(500).json({ error: 'Failed to process document' });
+    res
+      .status(500)
+      .json({ error: error.message || 'Failed to process document' });
   }
 });
 
-// DELETE: Remove a document and its chunks
-router.delete('/:id', async (req, res) => {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer '))
-      return res.status(401).json({ error: 'Unauthorized' });
-    const token = authHeader.split(' ')[1];
-    const {
-      data: { user },
-      error: authError,
-    } = await supabaseAdmin.auth.getUser(token);
-    if (authError || !user)
-      return res.status(401).json({ error: 'Unauthorized' });
-
-    const { id } = req.params;
-
-    // RLS in Supabase will ensure the user can only delete their own doc if we were using the user client.
-    // But since we use service_role, we MUST manually check the user_id.
-    const { error } = await supabaseAdmin
-      .from('documents')
-      .delete()
-      .eq('id', id)
-      .eq('user_id', user.id); // Security check
-
-    if (error) throw error;
-
-    // Note: document_chunks will be deleted automatically because we set "on delete cascade" in the DB schema.
-
-    res.json({ success: true });
-  } catch (error) {
-    console.error('Delete error:', error);
-    res.status(500).json({ error: 'Failed to delete document' });
-  }
-});
-
-// POST: Replace an existing document (Delete old, upload new)
+// 2. REPLACE ROUTE
 router.post('/:id/replace', upload.single('file'), async (req, res) => {
   try {
     const authHeader = req.headers.authorization;
@@ -145,21 +178,26 @@ router.post('/:id/replace', upload.single('file'), async (req, res) => {
     if (req.file.mimetype !== 'application/pdf')
       return res.status(400).json({ error: 'Only PDF files are supported' });
 
-    // 1. Verify the document belongs to the user
-    const { data: existingDoc, error: fetchError } = await supabaseAdmin
+    // Verify document belongs to user
+    const { data: existingDoc } = await supabaseAdmin
       .from('documents')
       .select('id')
       .eq('id', id)
       .eq('user_id', user.id)
       .single();
 
-    if (fetchError || !existingDoc)
+    if (!existingDoc)
       return res.status(404).json({ error: 'Document not found' });
 
-    // 2. Delete old chunks (we keep the document ID so chat history could theoretically link to it)
-    await supabaseAdmin.from('document_chunks').delete().eq('document_id', id);
+    // Fetch provider before saving
+    let providerInfo;
+    try {
+      providerInfo = await getActiveProvider(user.id);
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
 
-    // 3. Parse new PDF
+    // Parse new PDF
     const parser = new PDFParse({ data: req.file.buffer });
     let text = '';
     try {
@@ -174,20 +212,33 @@ router.post('/:id/replace', upload.single('file'), async (req, res) => {
         .status(400)
         .json({ error: 'Could not extract text from new PDF' });
 
-    // 4. Update document record with new filename (optional, you could keep the old name)
+    // Delete old chunks
+    await supabaseAdmin.from('document_chunks').delete().eq('document_id', id);
+
+    // Update document record
     await supabaseAdmin
       .from('documents')
       .update({ filename: req.file.originalname })
       .eq('id', id);
 
-    // 5. Insert new chunks
+    // Chunk and Embed
     const chunks = chunkText(text);
-    const chunkRecords = chunks.map((content, index) => ({
-      document_id: id,
-      user_id: user.id,
-      content,
-      chunk_index: index,
-    }));
+    const chunkRecords = await Promise.all(
+      chunks.map(async (content, index) => {
+        const embedding = await generateEmbedding(
+          content,
+          providerInfo.provider,
+          providerInfo.apiKey,
+        );
+        return {
+          document_id: id,
+          user_id: user.id,
+          content,
+          chunk_index: index,
+          embedding: embedding,
+        };
+      }),
+    );
 
     const { error: chunkError } = await supabaseAdmin
       .from('document_chunks')
@@ -195,9 +246,42 @@ router.post('/:id/replace', upload.single('file'), async (req, res) => {
     if (chunkError) throw chunkError;
 
     res.json({ success: true, documentId: id, chunks: chunks.length });
-  } catch (error) {
+  } catch (error: any) {
     console.error('Replace error:', error);
-    res.status(500).json({ error: 'Failed to replace document' });
+    res
+      .status(500)
+      .json({ error: error.message || 'Failed to replace document' });
+  }
+});
+
+// 3. DELETE ROUTE
+router.delete('/:id', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith('Bearer '))
+      return res.status(401).json({ error: 'Unauthorized' });
+    const token = authHeader.split(' ')[1];
+    const {
+      data: { user },
+      error: authError,
+    } = await supabaseAdmin.auth.getUser(token);
+    if (authError || !user)
+      return res.status(401).json({ error: 'Unauthorized' });
+
+    const { id } = req.params;
+
+    // Delete document (chunks will cascade delete)
+    const { error } = await supabaseAdmin
+      .from('documents')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', user.id);
+
+    if (error) throw error;
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Delete error:', error);
+    res.status(500).json({ error: 'Failed to delete document' });
   }
 });
 
