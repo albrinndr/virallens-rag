@@ -186,7 +186,7 @@ export default function SettingsPage() {
                                     <div
                                         key={p.id}
                                         className={`rounded-xl border p-4 flex items-center justify-between transition-all ${isActive ? 'border-slate-900 bg-white shadow-sm ring-1 ring-slate-900' :
-                                                isSelected ? 'border-blue-400 bg-blue-50/30' : 'border-slate-200 bg-white hover:border-slate-300'
+                                            isSelected ? 'border-blue-400 bg-blue-50/30' : 'border-slate-200 bg-white hover:border-slate-300'
                                             }`}
                                     >
                                         <div>

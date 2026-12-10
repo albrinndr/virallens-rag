@@ -3,6 +3,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import { supabaseAdmin } from './utils/supabase';
 import { encrypt, decrypt } from './utils/crypto';
+import documentRoutes from './routes/documents';
 
 dotenv.config();
 
@@ -16,6 +17,7 @@ app.use(
   }),
 );
 app.use(express.json());
+app.use('/api/documents', documentRoutes);
 
 // Helper to verify Supabase JWT
 async function getUserFromToken(authHeader?: string) {
