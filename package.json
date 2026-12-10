@@ -1,0 +1,14 @@
+{
+  "name": "viral-lens",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter web --filter api dev",
+    "build": "pnpm --filter web build && pnpm --filter api build",
+    "dev:web": "pnpm --filter web dev",
+    "dev:api": "pnpm --filter api dev"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}
