@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import { supabaseAdmin } from './utils/supabase';
 import { encrypt, decrypt } from './utils/crypto';
 import documentRoutes from './routes/documents';
+import chatRoutes from './routes/chat';
 
 dotenv.config();
 
@@ -18,6 +19,7 @@ app.use(
 );
 app.use(express.json());
 app.use('/api/documents', documentRoutes);
+app.use('/api/chat', chatRoutes);
 
 // Helper to verify Supabase JWT
 async function getUserFromToken(authHeader?: string) {
