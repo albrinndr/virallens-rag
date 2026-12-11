@@ -1,0 +1,13 @@
+node_modules
+**/node_modules
+.next
+**/.next
+dist
+**/dist
+.git
+*.log
+# REMOVE OR COMMENT OUT THESE TWO LINES:
+# .env
+# **/.env
+# .env.local
+# **/.env.local
