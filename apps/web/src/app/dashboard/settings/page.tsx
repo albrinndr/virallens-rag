@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
+import { ArrowLeft, CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
 
 type Config = {
     provider: string;
@@ -21,14 +22,11 @@ export default function SettingsPage() {
     const [configs, setConfigs] = useState<Config[]>([]);
     const [loading, setLoading] = useState(true);
 
-    // Form state
     const [selectedProvider, setSelectedProvider] = useState("openrouter");
     const [apiKey, setApiKey] = useState("");
     const [useDefaultFree, setUseDefaultFree] = useState(false);
     const [status, setStatus] = useState<"idle" | "testing" | "saving" | "success" | "error">("idle");
     const [message, setMessage] = useState("");
-
-    // Activation loading state
     const [activating, setActivating] = useState<string | null>(null);
 
     async function loadConfigs() {
@@ -53,21 +51,18 @@ export default function SettingsPage() {
         loadConfigs();
     }, []);
 
-    // When a provider is selected via "Configure/Edit" button, reset the form
     function handleSelectProvider(providerId: string) {
         setSelectedProvider(providerId);
         setApiKey("");
         setStatus("idle");
         setMessage("");
 
-        // Auto-check free tier if the provider supports it and they don't have a config yet
         const providerInfo = AVAILABLE_PROVIDERS.find(p => p.id === providerId);
         const existingConfig = configs.find(c => c.provider === providerId);
 
         if (providerInfo?.hasFreeTier && !existingConfig) {
             setUseDefaultFree(true);
         } else if (existingConfig) {
-            // If they have a config, default to whatever they used last time (custom or free)
             setUseDefaultFree(!existingConfig.isCustomKey);
         } else {
             setUseDefaultFree(false);
@@ -113,7 +108,6 @@ export default function SettingsPage() {
         const { data: { session } } = await supabase.auth.getSession();
 
         try {
-            // 1. Test (only if not using default free)
             if (!useDefaultFree) {
                 const testRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/keys/test`, {
                     method: "POST",
@@ -127,7 +121,6 @@ export default function SettingsPage() {
                 if (!testRes.ok) throw new Error(testData.error || "Test failed");
             }
 
-            // 2. Save
             setStatus("saving");
             setMessage("Saving...");
             const saveRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/keys`, {
@@ -146,7 +139,7 @@ export default function SettingsPage() {
             setStatus("success");
             setMessage("Configuration saved and activated.");
             setApiKey("");
-            loadConfigs(); // Refresh the left list to show it's now Active
+            loadConfigs();
         } catch (err: any) {
             setStatus("error");
             setMessage(err.message);
@@ -156,26 +149,34 @@ export default function SettingsPage() {
     const currentProvider = AVAILABLE_PROVIDERS.find(p => p.id === selectedProvider);
     const existingConfig = configs.find(c => c.provider === selectedProvider);
 
+    if (loading) return <div className="flex h-screen items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-zinc-400" /></div>;
+
     return (
-        <main className="min-h-screen bg-slate-50">
-            <header className="border-b border-slate-200 bg-white">
-                <div className="mx-auto flex max-w-5xl items-center px-4 py-4">
-                    <Link href="/dashboard" className="text-sm font-medium text-slate-500 hover:text-slate-900">
-                        &larr; Back to Dashboard
-                    </Link>
-                </div>
+        <div className="flex min-h-screen flex-col bg-zinc-50 font-sans">
+            {/* Header */}
+            <header className="flex h-16 items-center border-b border-zinc-200 bg-white px-8">
+                <Link href="/dashboard" className="flex items-center space-x-2 text-sm font-medium text-zinc-500 hover:text-zinc-900 transition-colors">
+                    <ArrowLeft className="h-4 w-4" />
+                    <span>Back to Chat</span>
+                </Link>
+                <div className="ml-6 h-4 w-px bg-zinc-300"></div>
+                <h1 className="ml-6 text-sm font-semibold text-zinc-900">Settings</h1>
             </header>
 
-            <section className="mx-auto max-w-5xl px-4 py-12 grid grid-cols-1 md:grid-cols-2 gap-8">
+            <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-8 py-10">
+                <div className="mb-8">
+                    <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">Model Configuration</h2>
+                    <p className="mt-1 text-sm text-zinc-500">
+                        Select which AI provider Virallens should use to process your documents and answer questions.
+                    </p>
+                </div>
 
-                {/* Left Column: Current Configurations */}
-                <div className="space-y-4">
-                    <h2 className="text-lg font-semibold text-slate-900">Model Providers</h2>
-                    <p className="text-sm text-slate-500 mb-4">Select a provider to configure, or activate one you already have saved.</p>
+                <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
 
-                    {loading ? (
-                        <p className="text-sm text-slate-500">Loading...</p>
-                    ) : (
+                    {/* Left Column: Provider List */}
+                    <div className="space-y-4">
+                        <h3 className="text-sm font-medium text-zinc-900">Available Providers</h3>
+
                         <div className="space-y-3">
                             {AVAILABLE_PROVIDERS.map((p) => {
                                 const config = configs.find(c => c.provider === p.id);
@@ -185,114 +186,151 @@ export default function SettingsPage() {
                                 return (
                                     <div
                                         key={p.id}
-                                        className={`rounded-xl border p-4 flex items-center justify-between transition-all ${isActive ? 'border-slate-900 bg-white shadow-sm ring-1 ring-slate-900' :
-                                            isSelected ? 'border-blue-400 bg-blue-50/30' : 'border-slate-200 bg-white hover:border-slate-300'
+                                        className={`relative flex items-center justify-between rounded-xl border p-4 transition-all ${isActive ? 'border-zinc-900 bg-white shadow-sm ring-1 ring-zinc-900' :
+                                                isSelected ? 'border-zinc-400 bg-white' : 'border-zinc-200 bg-white hover:border-zinc-300'
                                             }`}
                                     >
                                         <div>
-                                            <p className="font-medium text-slate-900">{p.name}</p>
-                                            <p className="text-xs text-slate-500">
+                                            <div className="flex items-center space-x-2">
+                                                <p className="font-medium text-zinc-900">{p.name}</p>
+                                                {isActive && <CheckCircle2 className="h-4 w-4 text-green-600" />}
+                                            </div>
+                                            <p className="mt-0.5 text-xs text-zinc-500">
                                                 {config
-                                                    ? (config.isCustomKey ? "Using your custom key" : "Using default free key")
-                                                    : (p.hasFreeTier ? "Free tier available" : "Requires your own key")}
+                                                    ? (config.isCustomKey ? "Using your custom API key" : "Using free default key")
+                                                    : (p.hasFreeTier ? "Free tier available" : "Requires your own API key")}
                                             </p>
                                         </div>
 
                                         <div className="flex items-center space-x-2">
-                                            {isActive ? (
-                                                <span className="text-xs font-medium text-slate-900 bg-slate-100 px-2.5 py-1 rounded-full border border-slate-200">Active</span>
-                                            ) : config ? (
+                                            {!isActive && config && (
                                                 <button
                                                     onClick={() => activateProvider(p.id)}
                                                     disabled={activating === p.id}
-                                                    className="text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-md transition disabled:opacity-50"
+                                                    className="flex items-center space-x-1.5 rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-200 transition-colors disabled:opacity-50"
                                                 >
-                                                    {activating === p.id ? "Switching..." : "Activate"}
+                                                    {activating === p.id ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                                                    <span>Activate</span>
                                                 </button>
-                                            ) : null}
+                                            )}
 
                                             {!isActive && (
                                                 <button
                                                     onClick={() => handleSelectProvider(p.id)}
-                                                    className={`text-xs font-medium px-3 py-1.5 rounded-md transition ${isSelected ? 'text-blue-700 bg-blue-100' : 'text-slate-600 hover:bg-slate-100'}`}
+                                                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${isSelected ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+                                                        }`}
                                                 >
                                                     {isSelected ? "Editing" : config ? "Edit" : "Configure"}
                                                 </button>
+                                            )}
+
+                                            {isActive && (
+                                                <span className="rounded-full bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-600/20">
+                                                    Active
+                                                </span>
                                             )}
                                         </div>
                                     </div>
                                 );
                             })}
                         </div>
-                    )}
-                </div>
 
-                {/* Right Column: Add/Edit Configuration */}
-                <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm h-fit">
-                    <div className="flex justify-between items-center mb-1">
-                        <h2 className="text-lg font-semibold text-slate-900">
-                            Configure {currentProvider?.name}
-                        </h2>
-                        {existingConfig && (
-                            <span className="text-xs text-slate-500 bg-slate-100 px-2 py-1 rounded">
-                                Previously Saved
-                            </span>
-                        )}
+                        <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 flex items-start space-x-3">
+                            <ShieldCheck className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+                            <p className="text-xs text-blue-800 leading-relaxed">
+                                API keys are encrypted at rest using AES-256-GCM. Keys are only decrypted in memory during the exact moment a request is made to the provider.
+                            </p>
+                        </div>
                     </div>
-                    <p className="text-sm text-slate-500 mb-4">
-                        {existingConfig
-                            ? "Update your API key or switch back to the free tier."
-                            : "Enter your API key to start using this provider."}
-                    </p>
 
-                    <form onSubmit={handleSave} className="space-y-4">
-
-                        {currentProvider?.hasFreeTier && (
-                            <div className="flex items-center space-x-2 bg-slate-50 p-3 rounded-md border border-slate-200">
-                                <input
-                                    type="checkbox"
-                                    id="useFree"
-                                    checked={useDefaultFree}
-                                    onChange={(e) => setUseDefaultFree(e.target.checked)}
-                                    className="rounded border-slate-300 text-slate-900 focus:ring-slate-900 h-4 w-4"
-                                />
-                                <label htmlFor="useFree" className="text-sm font-medium text-slate-700 cursor-pointer select-none">
-                                    Use {currentProvider.name}'s free default key
-                                </label>
-                            </div>
-                        )}
-
-                        {!useDefaultFree && (
+                    {/* Right Column: Configuration Form */}
+                    <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm h-fit">
+                        <div className="mb-6 flex items-center justify-between">
                             <div>
-                                <label className="block text-sm font-medium text-slate-700">Custom API Key</label>
-                                <input
-                                    type="password"
-                                    value={apiKey}
-                                    onChange={(e) => setApiKey(e.target.value)}
-                                    placeholder={existingConfig?.isCustomKey ? "Enter new key to overwrite existing" : "sk-..."}
-                                    className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
-                                />
+                                <h3 className="text-lg font-semibold tracking-tight text-zinc-900">
+                                    Configure {currentProvider?.name}
+                                </h3>
+                                <p className="mt-1 text-sm text-zinc-500">
+                                    {existingConfig
+                                        ? "Update your API key or switch to the free tier."
+                                        : "Enter your API key to start using this provider."}
+                                </p>
                             </div>
-                        )}
+                            {existingConfig && (
+                                <span className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-600">
+                                    Saved
+                                </span>
+                            )}
+                        </div>
 
-                        {message && (
-                            <div className={`rounded-md p-3 text-sm ${status === "error" ? "bg-red-50 text-red-700" : status === "success" ? "bg-green-50 text-green-700" : "bg-blue-50 text-blue-700"}`}>
-                                {message}
-                            </div>
-                        )}
+                        <form onSubmit={handleSave} className="space-y-5">
 
-                        <button
-                            type="submit"
-                            disabled={status === "testing" || status === "saving"}
-                            className="w-full rounded-md bg-slate-900 py-2 text-sm font-medium text-white transition hover:bg-slate-800 disabled:opacity-50"
-                        >
-                            {status === "testing" ? "Testing..." :
-                                status === "saving" ? "Saving..." :
-                                    useDefaultFree ? "Switch to Free Tier" : "Save & Activate"}
-                        </button>
-                    </form>
+                            {currentProvider?.hasFreeTier && (
+                                <div className="flex items-start space-x-3 rounded-lg border border-zinc-200 bg-zinc-50 p-4">
+                                    <input
+                                        type="checkbox"
+                                        id="useFree"
+                                        checked={useDefaultFree}
+                                        onChange={(e) => setUseDefaultFree(e.target.checked)}
+                                        className="mt-1 h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
+                                    />
+                                    <div className="flex flex-col">
+                                        <label htmlFor="useFree" className="text-sm font-medium text-zinc-900 cursor-pointer select-none">
+                                            Use {currentProvider.name}'s free default key
+                                        </label>
+                                        <span className="text-xs text-zinc-500">Skip entering your own key and use the server's shared free tier.</span>
+                                    </div>
+                                </div>
+                            )}
+
+                            {!useDefaultFree && (
+                                <div>
+                                    <label className="mb-1.5 block text-sm font-medium text-zinc-700">Custom API Key</label>
+                                    <input
+                                        type="password"
+                                        value={apiKey}
+                                        onChange={(e) => setApiKey(e.target.value)}
+                                        placeholder={existingConfig?.isCustomKey ? "Enter new key to overwrite existing" : "sk-..."}
+                                        className="w-full rounded-lg border border-zinc-300 px-3 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900 transition-all"
+                                    />
+                                </div>
+                            )}
+
+                            {selectedProvider === "anthropic" && (
+                                <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 border border-amber-200">
+                                    <strong>Note:</strong> Anthropic does not provide embeddings. The server will use its default OpenRouter key to process documents for the vector database.
+                                </div>
+                            )}
+
+                            {message && (
+                                <div className={`flex items-start space-x-2 rounded-lg p-3 text-sm border ${status === "error" ? "bg-red-50 text-red-700 border-red-100" :
+                                        status === "success" ? "bg-green-50 text-green-700 border-green-100" :
+                                            "bg-blue-50 text-blue-700 border-blue-100"
+                                    }`}>
+                                    {status === "success" && <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0" />}
+                                    <span>{message}</span>
+                                </div>
+                            )}
+
+                            <button
+                                type="submit"
+                                disabled={status === "testing" || status === "saving"}
+                                className="flex w-full items-center justify-center rounded-lg bg-zinc-900 py-2.5 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
+                            >
+                                {status === "testing" ? (
+                                    <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Testing...</>
+                                ) : status === "saving" ? (
+                                    <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving...</>
+                                ) : useDefaultFree ? (
+                                    "Switch to Free Tier"
+                                ) : (
+                                    "Save & Activate"
+                                )}
+                            </button>
+                        </form>
+                    </div>
                 </div>
-            </section>
-        </main>
+            </main>
+        </div>
     );
 }

@@ -3,6 +3,18 @@
 import { useState, useEffect, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
+import {
+    FileText,
+    Trash2,
+    Eye,
+    Upload,
+    Settings,
+    LogOut,
+    Send,
+    Loader2,
+    X,
+    Plus
+} from "lucide-react";
 
 type Document = {
     id: string;
@@ -26,12 +38,9 @@ export default function DashboardPage() {
     const [documents, setDocuments] = useState<Document[]>([]);
     const [loading, setLoading] = useState(true);
 
-    // Document upload states
     const [uploading, setUploading] = useState(false);
-    const [status, setStatus] = useState("");
     const [deletingId, setDeletingId] = useState<string | null>(null);
 
-    // Chat states
     const [messages, setMessages] = useState<Message[]>([]);
     const [input, setInput] = useState("");
     const [isChatLoading, setIsChatLoading] = useState(false);
@@ -46,7 +55,6 @@ export default function DashboardPage() {
         loadData();
     }, []);
 
-    // Auto-scroll to bottom of chat
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages]);
@@ -60,8 +68,7 @@ export default function DashboardPage() {
             const { data } = await supabase
                 .from("documents")
                 .select("*")
-                .order("created_at", { ascending: false }); // Fetch ALL documents
-
+                .order("created_at", { ascending: false });
             if (data) setDocuments(data);
         }
         setLoading(false);
@@ -81,8 +88,6 @@ export default function DashboardPage() {
         if (!token) return;
 
         setUploading(true);
-        setStatus("Uploading and parsing (this may take a moment)...");
-
         const formData = new FormData();
         formData.append("file", file);
 
@@ -95,11 +100,9 @@ export default function DashboardPage() {
 
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || "Upload failed");
-
-            setStatus(`Successfully processed ${file.name}`);
-            await loadData(); // Refresh the document list
+            await loadData();
         } catch (err: any) {
-            setStatus(`Error: ${err.message}`);
+            alert(`Error: ${err.message}`);
         } finally {
             setUploading(false);
             e.target.value = "";
@@ -107,8 +110,7 @@ export default function DashboardPage() {
     }
 
     async function handleDelete(id: string) {
-        if (!confirm("Are you sure? This will permanently delete the document and its data.")) return;
-
+        if (!confirm("Are you sure you want to delete this document?")) return;
         setDeletingId(id);
         const token = await getToken();
         if (!token) return;
@@ -119,9 +121,7 @@ export default function DashboardPage() {
                 headers: { Authorization: `Bearer ${token}` },
             });
             if (!res.ok) throw new Error("Failed to delete");
-
             setDocuments((prev) => prev.filter((d) => d.id !== id));
-            setStatus("Document deleted successfully.");
         } catch (err) {
             alert("Error deleting document");
         } finally {
@@ -144,8 +144,7 @@ export default function DashboardPage() {
         if (error) {
             setDocContent("Failed to load content.");
         } else {
-            const fullText = data.map((c) => c.content).join("\n\n---\n\n");
-            setDocContent(fullText);
+            setDocContent(data.map((c) => c.content).join("\n\n---\n\n"));
         }
         setLoadingContent(false);
     }
@@ -180,123 +179,145 @@ export default function DashboardPage() {
                 { role: "assistant", content: data.answer, sources: data.sources },
             ]);
         } catch (err: any) {
-            setMessages((prev) => [
-                ...prev,
-                { role: "assistant", content: `Error: ${err.message}` },
-            ]);
+            setMessages((prev) => [...prev, { role: "assistant", content: `Error: ${err.message}` }]);
         } finally {
             setIsChatLoading(false);
         }
     }
 
-    if (loading) return <div className="p-8 text-center text-slate-500">Loading dashboard...</div>;
+    function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            handleSendMessage(e);
+        }
+    }
+
+    if (loading) return <div className="flex h-screen items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-zinc-400" /></div>;
 
     return (
-        <main className="flex h-screen flex-col bg-slate-50">
-            <header className="border-b border-slate-200 bg-white flex-shrink-0">
-                <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
-                    <div>
-                        <h1 className="text-lg font-semibold text-slate-900">Virallens</h1>
-                        <p className="text-xs text-slate-500">{userEmail}</p>
+        <div className="flex h-screen w-full bg-white text-zinc-900 font-sans">
+
+            {/* SIDEBAR */}
+            <aside className="flex w-[320px] flex-col border-r border-zinc-200 bg-zinc-50/50 flex-shrink-0">
+                <div className="flex h-full flex-col p-4">
+
+                    <div className="mb-6 flex items-center space-x-2 px-2">
+                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-white">
+                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                            </svg>
+                        </div>
+                        <span className="text-base font-semibold tracking-tight">Virallens</span>
                     </div>
-                    <div className="flex items-center space-x-4">
-                        <Link href="/dashboard/settings" className="text-sm font-medium text-slate-600 hover:text-slate-900">
-                            Settings
+
+                    {/* Documents List */}
+                    <div className="flex-1 overflow-y-auto">
+                        <div className="flex items-center justify-between px-2 mb-2">
+                            <h2 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Library</h2>
+                            <span className="text-xs text-zinc-400">{documents.length}</span>
+                        </div>
+
+                        <div className="space-y-1">
+                            {documents.map((doc) => (
+                                <div key={doc.id} className="group relative flex items-center justify-between rounded-md px-2 py-2 hover:bg-zinc-100 transition-colors">
+                                    <div className="flex items-center space-x-3 overflow-hidden cursor-pointer flex-1" onClick={() => handleView(doc)}>
+                                        <FileText className="h-4 w-4 text-zinc-400 shrink-0" />
+                                        <span className="truncate text-sm font-medium text-zinc-700">{doc.filename}</span>
+                                    </div>
+                                    <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                        <button onClick={() => handleView(doc)} className="p-1.5 text-zinc-400 hover:text-zinc-900 rounded-md hover:bg-zinc-200" title="View">
+                                            <Eye className="h-3.5 w-3.5" />
+                                        </button>
+                                        <button onClick={() => handleDelete(doc.id)} disabled={deletingId === doc.id} className="p-1.5 text-zinc-400 hover:text-red-600 rounded-md hover:bg-red-50" title="Delete">
+                                            {deletingId === doc.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+
+                            {documents.length === 0 && (
+                                <p className="px-2 py-4 text-xs text-zinc-500 text-center">No documents uploaded yet.</p>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Upload Button */}
+                    <div className="mt-4 pt-4 border-t border-zinc-200">
+                        <label className={`flex cursor-pointer items-center justify-center rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-medium text-zinc-700 shadow-sm hover:bg-zinc-50 transition ${uploading ? 'opacity-50' : ''}`}>
+                            {uploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
+                            {uploading ? "Processing..." : "Add Document"}
+                            <input type="file" accept=".pdf" onChange={handleUpload} disabled={uploading} className="hidden" />
+                        </label>
+                    </div>
+
+                    {/* Bottom Nav */}
+                    <div className="mt-4 space-y-1">
+                        <Link href="/dashboard/settings" className="flex items-center space-x-3 rounded-md px-2 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition-colors">
+                            <Settings className="h-4 w-4" />
+                            <span>Settings</span>
                         </Link>
                         <button onClick={async () => {
                             const supabase = createClient();
                             await supabase.auth.signOut();
                             window.location.href = "/login";
-                        }} className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100">
-                            Log out
+                        }} className="flex w-full items-center space-x-3 rounded-md px-2 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition-colors">
+                            <LogOut className="h-4 w-4" />
+                            <span>Log out</span>
                         </button>
-                    </div>
-                </div>
-            </header>
-
-            <section className="mx-auto flex w-full max-w-6xl flex-1 overflow-hidden px-4 py-6 gap-6">
-
-                {/* Left Column: Document Management */}
-                <div className="w-1/3 flex flex-col space-y-4 overflow-y-auto">
-                    <div className="rounded-xl border border-slate-200 bg-white p-6 text-center border-dashed">
-                        <h2 className="text-lg font-semibold text-slate-900 mb-2">Upload Document</h2>
-                        <p className="text-sm text-slate-500 mb-4">Upload PDFs to build your library.</p>
-                        <input
-                            type="file"
-                            accept=".pdf"
-                            onChange={handleUpload}
-                            disabled={uploading}
-                            className="block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer"
-                        />
-                        {status && <p className="mt-4 text-sm font-medium text-slate-700">{status}</p>}
-                    </div>
-
-                    <h3 className="text-sm font-semibold text-slate-900 mt-2">Your Library ({documents.length})</h3>
-
-                    {documents.map((doc) => (
-                        <div key={doc.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-                            <div className="flex items-start justify-between">
-                                <div className="flex items-center space-x-3 overflow-hidden">
-                                    <div className="rounded-lg bg-slate-100 p-2 text-slate-500 shrink-0">
-                                        <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-                                        </svg>
-                                    </div>
-                                    <div className="truncate">
-                                        <h4 className="text-sm font-medium text-slate-900 truncate">{doc.filename}</h4>
-                                        <p className="text-xs text-slate-500">{new Date(doc.created_at).toLocaleDateString()}</p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
-                                <button onClick={() => handleView(doc)} className="text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 py-1.5 rounded transition">
-                                    View
-                                </button>
-                                <button onClick={() => handleDelete(doc.id)} disabled={deletingId === doc.id} className="text-xs font-medium text-red-600 bg-red-50 hover:bg-red-100 py-1.5 rounded transition disabled:opacity-50">
-                                    {deletingId === doc.id ? "..." : "Delete"}
-                                </button>
-                            </div>
+                        <div className="px-2 pt-2 text-xs text-zinc-400 truncate">
+                            {userEmail}
                         </div>
-                    ))}
-
-                    {documents.length === 0 && (
-                        <p className="text-sm text-slate-500 text-center py-4">No documents uploaded yet.</p>
-                    )}
-                </div>
-
-                {/* Right Column: Chat Interface */}
-                <div className="w-2/3 flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-                    <div className="border-b border-slate-200 bg-slate-50 px-6 py-4">
-                        <h2 className="text-sm font-semibold text-slate-900">Chat with your library</h2>
                     </div>
+                </div>
+            </aside>
 
-                    <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            {/* MAIN CHAT AREA */}
+            <main className="flex flex-1 flex-col bg-white">
+                <div className="flex-1 overflow-y-auto px-8 py-8">
+                    <div className="mx-auto max-w-3xl space-y-6">
+
                         {messages.length === 0 && (
-                            <div className="h-full flex flex-col items-center justify-center text-center text-slate-500 space-y-2">
-                                <svg className="h-10 w-10 text-slate-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-                                </svg>
-                                <p className="text-sm">
-                                    {documents.length > 0 ? "Ask a question about your documents to get started." : "Upload a document to start chatting."}
+                            <div className="flex h-[60vh] flex-col items-center justify-center text-center">
+                                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-zinc-100">
+                                    <FileText className="h-6 w-6 text-zinc-400" />
+                                </div>
+                                <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">How can I help you today?</h2>
+                                <p className="mt-2 text-sm text-zinc-500 max-w-sm">
+                                    {documents.length > 0
+                                        ? "Ask a question about your uploaded documents."
+                                        : "Upload a PDF to start asking questions."}
                                 </p>
                             </div>
                         )}
 
                         {messages.map((msg, i) => (
                             <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-                                <div className={`max-w-[80%] rounded-lg px-4 py-3 text-sm ${msg.role === "user" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-900"}`}>
+                                {msg.role === "assistant" && (
+                                    <div className="mr-4 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white">
+                                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                                        </svg>
+                                    </div>
+                                )}
+                                <div className={`max-w-[85%] rounded-2xl px-5 py-3.5 text-[15px] leading-relaxed ${msg.role === "user"
+                                        ? "bg-zinc-900 text-white rounded-br-sm"
+                                        : "bg-zinc-50 text-zinc-800 border border-zinc-100 rounded-bl-sm shadow-sm"
+                                    }`}>
                                     <p className="whitespace-pre-wrap">{msg.content}</p>
 
-                                    {/* Render Sources */}
                                     {msg.sources && msg.sources.length > 0 && (
-                                        <div className="mt-3 pt-3 border-t border-slate-200/50">
-                                            <p className="text-xs font-semibold mb-2 text-slate-500 uppercase tracking-wider">Sources</p>
-                                            <div className="space-y-2">
+                                        <div className="mt-4 pt-3 border-t border-zinc-200/80">
+                                            <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-2">Sources</p>
+                                            <div className="flex flex-wrap gap-2">
                                                 {msg.sources.map((src, idx) => (
-                                                    <div key={idx} className="bg-white/50 rounded p-2 text-xs text-slate-600 border border-slate-200/50">
-                                                        <span className="font-semibold block mb-1">Source {idx + 1} (Chunk {src.chunk_index})</span>
-                                                        <span className="line-clamp-2 italic">"{src.content}"</span>
+                                                    <div key={idx} className="group relative">
+                                                        <div className="flex items-center space-x-1.5 rounded-md bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-600 border border-zinc-200 shadow-sm cursor-help hover:bg-zinc-50 transition-colors">
+                                                            <FileText className="h-3 w-3 text-zinc-400" />
+                                                            <span>Source {idx + 1}</span>
+                                                        </div>
+                                                        <div className="absolute bottom-full left-1/2 mb-2 hidden w-64 -translate-x-1/2 rounded-lg bg-zinc-800 p-3 text-xs text-zinc-200 shadow-xl group-hover:block z-10">
+                                                            <p className="line-clamp-5 italic text-zinc-400">"{src.content}"</p>
+                                                        </div>
                                                     </div>
                                                 ))}
                                             </div>
@@ -308,53 +329,71 @@ export default function DashboardPage() {
 
                         {isChatLoading && (
                             <div className="flex justify-start">
-                                <div className="bg-slate-100 text-slate-500 rounded-lg px-4 py-3 text-sm animate-pulse">
-                                    Thinking...
+                                <div className="mr-4 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white">
+                                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                                    </svg>
+                                </div>
+                                <div className="flex items-center space-x-1.5 rounded-2xl bg-zinc-50 px-5 py-4 border border-zinc-100 rounded-bl-sm">
+                                    <div className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400"></div>
+                                    <div className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400 animation-delay-150"></div>
+                                    <div className="h-1.5 w-1.5 animate-bounce rounded-full bg-zinc-400 animation-delay-300"></div>
                                 </div>
                             </div>
                         )}
                         <div ref={messagesEndRef} />
                     </div>
+                </div>
 
-                    <div className="border-t border-slate-200 p-4 bg-slate-50">
-                        <form onSubmit={handleSendMessage} className="flex gap-2">
-                            <input
-                                type="text"
+                {/* Input Area */}
+                <div className="border-t border-zinc-200 bg-white p-4">
+                    <div className="mx-auto max-w-3xl">
+                        <form onSubmit={handleSendMessage} className="relative flex items-end rounded-xl border border-zinc-300 bg-white shadow-sm focus-within:border-zinc-900 focus-within:ring-1 focus-within:ring-zinc-900 transition-all">
+                            <textarea
                                 value={input}
                                 onChange={(e) => setInput(e.target.value)}
-                                placeholder={documents.length > 0 ? "Ask a question about your documents..." : "Upload a document first..."}
+                                onKeyDown={handleKeyDown}
+                                placeholder={documents.length > 0 ? "Ask a question about your documents..." : "Upload a document to start chatting..."}
                                 disabled={documents.length === 0 || isChatLoading}
-                                className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none disabled:bg-slate-100 disabled:cursor-not-allowed"
+                                rows={1}
+                                className="max-h-32 w-full resize-none bg-transparent px-4 py-3.5 text-[15px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none disabled:opacity-50"
+                                style={{ minHeight: "48px" }}
                             />
                             <button
                                 type="submit"
                                 disabled={documents.length === 0 || !input.trim() || isChatLoading}
-                                className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="m-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white transition hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                                Send
+                                <Send className="h-4 w-4 ml-0.5" />
                             </button>
                         </form>
+                        <p className="mt-2 text-center text-xs text-zinc-400">
+                            Virallens can make mistakes. Verify important information.
+                        </p>
                     </div>
                 </div>
-            </section>
+            </main>
 
-            {/* View Modal */}
+            {/* VIEW MODAL */}
             {viewingDoc && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-                    <div className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-xl bg-white shadow-xl">
-                        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-                            <h3 className="text-lg font-semibold text-slate-900 truncate pr-4">{viewingDoc.filename}</h3>
-                            <button onClick={() => setViewingDoc(null)} className="text-slate-400 hover:text-slate-600">
-                                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                </svg>
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4 backdrop-blur-sm transition-opacity">
+                    <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl bg-white shadow-2xl border border-zinc-200">
+                        <div className="flex items-center justify-between border-b border-zinc-100 px-6 py-4">
+                            <div className="flex items-center space-x-2">
+                                <FileText className="h-5 w-5 text-zinc-400" />
+                                <h3 className="text-lg font-semibold text-zinc-900 truncate pr-4">{viewingDoc.filename}</h3>
+                            </div>
+                            <button onClick={() => setViewingDoc(null)} className="rounded-md p-1.5 text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition-colors">
+                                <X className="h-5 w-5" />
                             </button>
                         </div>
-                        <div className="overflow-y-auto p-6">
+                        <div className="overflow-y-auto p-6 bg-zinc-50/50 rounded-b-xl">
                             {loadingContent ? (
-                                <p className="text-sm text-slate-500 animate-pulse">Loading content...</p>
+                                <div className="flex items-center justify-center py-10">
+                                    <Loader2 className="h-6 w-6 animate-spin text-zinc-400" />
+                                </div>
                             ) : (
-                                <div className="whitespace-pre-wrap text-sm text-slate-700 font-mono leading-relaxed">
+                                <div className="whitespace-pre-wrap text-sm text-zinc-700 font-mono leading-relaxed bg-white p-6 rounded-lg border border-zinc-200 shadow-sm">
                                     {docContent}
                                 </div>
                             )}
@@ -362,6 +401,6 @@ export default function DashboardPage() {
                     </div>
                 </div>
             )}
-        </main>
+        </div>
     );
 }
