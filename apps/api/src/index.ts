@@ -5,18 +5,27 @@ import { supabaseAdmin } from './utils/supabase';
 import { encrypt, decrypt } from './utils/crypto';
 import documentRoutes from './routes/documents';
 import chatRoutes from './routes/chat';
+import 'pdf-parse/worker';
 
 dotenv.config();
 
 const app = express();
+
+// Allow both local dev and deployed frontend
+const allowedOrigins = [
+  'http://localhost:3000',
+  process.env.FRONTEND_URL, // e.g., https://virallens-web.vercel.app
+].filter(Boolean) as string[];
+
 app.use(
   cors({
-    origin: 'http://localhost:3000',
+    origin: allowedOrigins,
     allowedHeaders: ['Content-Type', 'Authorization'],
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     credentials: true,
   }),
 );
+
 app.use(express.json());
 app.use('/api/documents', documentRoutes);
 app.use('/api/chat', chatRoutes);
@@ -169,7 +178,13 @@ app.post('/api/keys/:provider/activate', async (req, res) => {
   }
 });
 
-const PORT = process.env.PORT || 3001;
-app.listen(PORT, () => {
-  console.log(`API running on http://localhost:${PORT}`);
-});
+// Only listen if not running on Vercel (local dev)
+if (process.env.NODE_ENV !== 'production') {
+  const PORT = process.env.PORT || 3001;
+  app.listen(PORT, () => {
+    console.log(`API running on http://localhost:${PORT}`);
+  });
+}
+
+// Export for Vercel Serverless
+export default app;
