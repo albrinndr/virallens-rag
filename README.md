@@ -34,8 +34,8 @@ A document Q&A application that lets users upload their own PDFs and ask questio
 1. Clone the repository:
 
    ```bash
-   git clone <repository-url>
-   cd <project-directory>
+   git clone https://github.com/albrinndr/virallens-rag.git
+   cd virallens-rag
    ```
 
 2. Install dependencies:
