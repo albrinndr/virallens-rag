@@ -27,7 +27,7 @@ async function getActiveProvider(userId: string) {
   return { provider: data.provider, apiKey };
 }
 
-// Simple chat completion helper
+// Chat completion helper supporting all 4 providers
 async function generateChatResponse(
   prompt: string,
   provider: string,
@@ -41,13 +41,49 @@ async function generateChatResponse(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'openai/gpt-4o-mini', // Or "meta-llama/llama-3-8b-instruct:free"
+        model: 'openai/gpt-4o-mini',
         messages: [{ role: 'user', content: prompt }],
       }),
     });
-    if (!res.ok) throw new Error('Chat generation failed');
+    if (!res.ok) throw new Error(`OpenRouter chat failed: ${await res.text()}`);
     const data = await res.json();
     return data.choices[0].message.content;
+  }
+
+  if (provider === 'openai') {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    });
+    if (!res.ok) throw new Error(`OpenAI chat failed: ${await res.text()}`);
+    const data = await res.json();
+    return data.choices[0].message.content;
+  }
+
+  if (provider === 'anthropic') {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'claude-3-haiku-20240307',
+        max_tokens: 1024,
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    });
+    if (!res.ok) throw new Error(`Anthropic chat failed: ${await res.text()}`);
+    const data = await res.json();
+    return data.content[0].text;
   }
 
   if (provider === 'gemini') {
@@ -59,7 +95,7 @@ async function generateChatResponse(
         body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
       },
     );
-    if (!res.ok) throw new Error('Chat generation failed');
+    if (!res.ok) throw new Error(`Gemini chat failed: ${await res.text()}`);
     const data = await res.json();
     return data.candidates[0].content.parts[0].text;
   }
@@ -89,12 +125,12 @@ router.post('/', async (req, res) => {
     // 1. Embed the question
     const queryEmbedding = await generateEmbedding(question, provider, apiKey);
 
-    // 2. Search for relevant chunks via Supabase RPC (we'll create this function next)
+    // 2. Search for relevant chunks
     const { data: matchedChunks, error: matchError } = await supabaseAdmin.rpc(
       'match_document_chunks',
       {
         query_embedding: queryEmbedding,
-        match_threshold: 0.5,
+        match_threshold: 0.2,
         match_count: 5,
         p_user_id: user.id,
       },
@@ -110,7 +146,7 @@ router.post('/', async (req, res) => {
       });
     }
 
-    // 3. Build prompt with context
+    // 3. Build prompt
     const contextText = matchedChunks
       .map((c: any, i: number) => `[Source ${i + 1}] ${c.content}`)
       .join('\n\n');

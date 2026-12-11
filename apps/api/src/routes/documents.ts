@@ -73,21 +73,12 @@ router.post('/upload', upload.single('file'), async (req, res) => {
     if (req.file.mimetype !== 'application/pdf')
       return res.status(400).json({ error: 'Only PDF files are supported' });
 
-    // Check if user already has a document
-    const { data: existingDoc } = await supabaseAdmin
-      .from('documents')
-      .select('id')
-      .eq('user_id', user.id)
-      .limit(1)
-      .maybeSingle();
-
-    if (existingDoc) {
-      return res
-        .status(400)
-        .json({
-          error:
-            'You already have a document. Please replace or delete it first.',
-        });
+    // Fetch provider before saving to fail fast
+    let providerInfo;
+    try {
+      providerInfo = await getActiveProvider(user.id);
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
     }
 
     // Parse PDF
@@ -103,14 +94,6 @@ router.post('/upload', upload.single('file'), async (req, res) => {
     if (!text || text.trim().length === 0)
       return res.status(400).json({ error: 'Could not extract text from PDF' });
 
-    // Fetch provider before saving to fail fast
-    let providerInfo;
-    try {
-      providerInfo = await getActiveProvider(user.id);
-    } catch (err: any) {
-      return res.status(400).json({ error: err.message });
-    }
-
     // Insert Document
     const { data: doc, error: docError } = await supabaseAdmin
       .from('documents')
@@ -120,36 +103,53 @@ router.post('/upload', upload.single('file'), async (req, res) => {
 
     if (docError) throw docError;
 
-    // Chunk and Embed
-    const chunks = chunkText(text);
-    const chunkRecords = await Promise.all(
-      chunks.map(async (content, index) => {
+    try {
+      // Chunk and Embed sequentially with a small delay to avoid rate limits
+      const chunks = chunkText(text);
+      const chunkRecords = [];
+
+      for (let i = 0; i < chunks.length; i++) {
+        const content = chunks[i];
         const embedding = await generateEmbedding(
           content,
           providerInfo.provider,
           providerInfo.apiKey,
         );
-        return {
+
+        chunkRecords.push({
           document_id: doc.id,
           user_id: user.id,
           content,
-          chunk_index: index,
+          chunk_index: i,
           embedding: embedding,
-        };
-      }),
-    );
+        });
 
-    const { error: chunkError } = await supabaseAdmin
-      .from('document_chunks')
-      .insert(chunkRecords);
-    if (chunkError) throw chunkError;
+        // Small 200ms delay between chunks to prevent hitting API rate limits
+        if (i < chunks.length - 1) {
+          await new Promise(resolve => setTimeout(resolve, 200));
+        }
+      }
 
-    res.json({
-      success: true,
-      documentId: doc.id,
-      filename: doc.filename,
-      chunks: chunks.length,
-    });
+      const { error: chunkError } = await supabaseAdmin
+        .from('document_chunks')
+        .insert(chunkRecords);
+      if (chunkError) throw chunkError;
+
+      res.json({
+        success: true,
+        documentId: doc.id,
+        filename: doc.filename,
+        chunks: chunks.length,
+      });
+    } catch (embeddingError) {
+      // Rollback: If embedding fails halfway, delete the document to avoid orphaned data
+      console.error(
+        'Embedding failed, rolling back document creation:',
+        embeddingError,
+      );
+      await supabaseAdmin.from('documents').delete().eq('id', doc.id);
+      throw embeddingError;
+    }
   } catch (error: any) {
     console.error('Upload error:', error);
     res
@@ -158,103 +158,7 @@ router.post('/upload', upload.single('file'), async (req, res) => {
   }
 });
 
-// 2. REPLACE ROUTE
-router.post('/:id/replace', upload.single('file'), async (req, res) => {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer '))
-      return res.status(401).json({ error: 'Unauthorized' });
-    const token = authHeader.split(' ')[1];
-    const {
-      data: { user },
-      error: authError,
-    } = await supabaseAdmin.auth.getUser(token);
-    if (authError || !user)
-      return res.status(401).json({ error: 'Unauthorized' });
-
-    const { id } = req.params;
-
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-    if (req.file.mimetype !== 'application/pdf')
-      return res.status(400).json({ error: 'Only PDF files are supported' });
-
-    // Verify document belongs to user
-    const { data: existingDoc } = await supabaseAdmin
-      .from('documents')
-      .select('id')
-      .eq('id', id)
-      .eq('user_id', user.id)
-      .single();
-
-    if (!existingDoc)
-      return res.status(404).json({ error: 'Document not found' });
-
-    // Fetch provider before saving
-    let providerInfo;
-    try {
-      providerInfo = await getActiveProvider(user.id);
-    } catch (err: any) {
-      return res.status(400).json({ error: err.message });
-    }
-
-    // Parse new PDF
-    const parser = new PDFParse({ data: req.file.buffer });
-    let text = '';
-    try {
-      const pdfData = await parser.getText();
-      text = pdfData.text;
-    } finally {
-      await parser.destroy();
-    }
-
-    if (!text || text.trim().length === 0)
-      return res
-        .status(400)
-        .json({ error: 'Could not extract text from new PDF' });
-
-    // Delete old chunks
-    await supabaseAdmin.from('document_chunks').delete().eq('document_id', id);
-
-    // Update document record
-    await supabaseAdmin
-      .from('documents')
-      .update({ filename: req.file.originalname })
-      .eq('id', id);
-
-    // Chunk and Embed
-    const chunks = chunkText(text);
-    const chunkRecords = await Promise.all(
-      chunks.map(async (content, index) => {
-        const embedding = await generateEmbedding(
-          content,
-          providerInfo.provider,
-          providerInfo.apiKey,
-        );
-        return {
-          document_id: id,
-          user_id: user.id,
-          content,
-          chunk_index: index,
-          embedding: embedding,
-        };
-      }),
-    );
-
-    const { error: chunkError } = await supabaseAdmin
-      .from('document_chunks')
-      .insert(chunkRecords);
-    if (chunkError) throw chunkError;
-
-    res.json({ success: true, documentId: id, chunks: chunks.length });
-  } catch (error: any) {
-    console.error('Replace error:', error);
-    res
-      .status(500)
-      .json({ error: error.message || 'Failed to replace document' });
-  }
-});
-
-// 3. DELETE ROUTE
+// 2. DELETE ROUTE
 router.delete('/:id', async (req, res) => {
   try {
     const authHeader = req.headers.authorization;
